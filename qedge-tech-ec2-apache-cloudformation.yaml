@@ -1,0 +1,196 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Deploy an Amazon Linux 2023 EC2 web server into an existing Default VPC
+  and subnet. Creates an EC2 security group, IAM role and instance profile,
+  installs Apache, and publishes a QEdge Tech demo login page.
+
+Parameters:
+  DefaultVpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: Select the existing Default VPC in this AWS Region.
+
+  DefaultSubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Select an existing subnet that belongs to the Default VPC.
+
+  KeyPairName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Description: Select an existing EC2 key pair in this AWS Region.
+
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    Description: EC2 instance type.
+    AllowedValues:
+      - t3.micro
+      - t3.small
+      - t3.medium
+      - t2.micro
+      - t2.small
+
+  SSHAllowedCIDR:
+    Type: String
+    Description: >
+      Your public IPv4 address in CIDR notation, for example 203.0.113.10/32.
+      Restrict SSH to your own IP. Do not use 0.0.0.0/0 for normal use.
+    AllowedPattern: '^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[1-2][0-9]|3[0-2])$'
+    ConstraintDescription: Enter an IPv4 CIDR such as 203.0.113.10/32.
+
+Resources:
+  WebServerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow HTTP from the internet and SSH from the specified IP.
+      VpcId: !Ref DefaultVpcId
+      SecurityGroupIngress:
+        - Description: HTTP web traffic
+          IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+        - Description: SSH administration from the allowed IP only
+          IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref SSHAllowedCIDR
+      Tags:
+        - Key: Name
+          Value: QEdge-Tech-WebServer-SG
+
+  EC2WebServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: EC2 role for Systems Manager administration.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - ec2.amazonaws.com
+            Action:
+              - sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Tags:
+        - Key: Name
+          Value: QEdge-Tech-EC2-Role
+
+  EC2InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref EC2WebServerRole
+
+  QEdgeTechWebServer:
+    Type: AWS::EC2::Instance
+    DependsOn:
+      - EC2InstanceProfile
+      - WebServerSecurityGroup
+    Properties:
+      ImageId: '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}'
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref KeyPairName
+      IamInstanceProfile: !Ref EC2InstanceProfile
+      NetworkInterfaces:
+        - AssociatePublicIpAddress: true
+          DeviceIndex: '0'
+          SubnetId: !Ref DefaultSubnetId
+          GroupSet:
+            - !Ref WebServerSecurityGroup
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf update -y
+          dnf install -y httpd
+          systemctl enable httpd
+          systemctl start httpd
+          cat > /var/www/html/index.html <<'HTML'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>QEdge Tech | Login</title>
+            <style>
+              * { box-sizing: border-box; }
+              body {
+                margin: 0; min-height: 100vh; display: grid; place-items: center;
+                font-family: Arial, Helvetica, sans-serif;
+                background: linear-gradient(135deg, #101b3d, #174b78);
+                color: #172033;
+              }
+              .card {
+                width: min(92%, 410px); background: #fff; padding: 36px;
+                border-radius: 16px; box-shadow: 0 18px 50px rgba(0,0,0,.25);
+              }
+              .brand { color: #1769aa; font-size: 28px; font-weight: 800; }
+              .tagline { color: #64748b; margin: 8px 0 26px; }
+              h1 { font-size: 23px; margin-bottom: 8px; }
+              label { display: block; margin: 16px 0 7px; font-weight: 600; }
+              input {
+                width: 100%; padding: 12px; border: 1px solid #cbd5e1;
+                border-radius: 8px; font-size: 15px;
+              }
+              button {
+                width: 100%; margin-top: 22px; padding: 13px; border: 0;
+                border-radius: 8px; background: #1769aa; color: white;
+                font-size: 16px; font-weight: 700; cursor: pointer;
+              }
+              .note { margin-top: 18px; color: #64748b; font-size: 12px; line-height: 1.5; }
+            </style>
+          </head>
+          <body>
+            <main class="card">
+              <div class="brand">QEdge Tech</div>
+              <div class="tagline">Technology • Learning • Innovation</div>
+              <h1>Welcome back</h1>
+              <p>Sign in to continue to your account.</p>
+              <form onsubmit="event.preventDefault(); alert('Demo page only. No authentication service is connected.');">
+                <label for="email">Email address</label>
+                <input id="email" type="email" placeholder="name@example.com" required>
+                <label for="password">Password</label>
+                <input id="password" type="password" placeholder="Enter your password" required>
+                <button type="submit">Sign in</button>
+              </form>
+              <p class="note">Demo interface only. This page does not store credentials or authenticate users. Connect a secure backend and identity provider before production use.</p>
+            </main>
+          </body>
+          </html>
+          HTML
+          chown -R apache:apache /var/www/html
+          chmod 644 /var/www/html/index.html
+      Tags:
+        - Key: Name
+          Value: QEdge-Tech-WebServer
+        - Key: Project
+          Value: QEdge-Tech-CloudFormation
+
+Outputs:
+  InstanceId:
+    Description: EC2 instance ID.
+    Value: !Ref QEdgeTechWebServer
+
+  PublicIPAddress:
+    Description: Public IPv4 address. A public IP is assigned by this template.
+    Value: !GetAtt QEdgeTechWebServer.PublicIp
+
+  WebsiteURL:
+    Description: Open the QEdge Tech demo login page in a browser.
+    Value: !Sub 'http://${QEdgeTechWebServer.PublicDnsName}'
+
+  SSHCommand:
+    Description: SSH command (replace the PEM filename with your private key file).
+    Value: !Sub 'ssh -i YOUR-KEY-FILE.pem ec2-user@${QEdgeTechWebServer.PublicDnsName}'
+
+  SecurityGroupId:
+    Description: Security group created for the web server.
+    Value: !GetAtt WebServerSecurityGroup.GroupId
+
+  IAMRoleName:
+    Description: IAM role attached to the EC2 instance.
+    Value: !Ref EC2WebServerRole
