@@ -48,6 +48,11 @@ Resources:
           FromPort: 80
           ToPort: 80
           CidrIp: 0.0.0.0/0
+        - Description: RDP Allowed traffic
+          IpProtocol: tcp
+          FromPort: 3389
+          ToPort: 3389
+          CidrIp: 0.0.0.0/0
         - Description: SSH administration from the allowed IP only
           IpProtocol: tcp
           FromPort: 22
