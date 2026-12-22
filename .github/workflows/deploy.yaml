@@ -1,7 +1,7 @@
 name: Deploy CloudFormation
 on:
   push:
-    branches: [master]   # use main if that's your branch
+    branches: [main]   # use main if that's your branch
 
 permissions:
   id-token: write
