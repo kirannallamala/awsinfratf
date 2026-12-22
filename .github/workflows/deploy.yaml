@@ -1,7 +1,7 @@
 name: Deploy CloudFormation
 on:
   push:
-    branches: [main, feature/qedge-tech-ec2]
+    branches: [main, feature/cft4]
   workflow_dispatch:
 
 permissions:
